@@ -145,7 +145,7 @@
 
       async function updateSchedule() {
         try {
-          const url = `https://githubusercontent.com{cfg.regionId}.json?t=${Date.now()}`;
+          const url = `/.netlify/functions/schedule?region=${cfg.regionId}`;
           const res = await fetch(url);
           if (!res.ok) throw new Error(`Ошибка загрузки графика: HTTP ${res.status}`);
           const rawData = await res.json();

@@ -1,8 +1,8 @@
 {
   "title": "Графік відключень",
-  "city": "Київ",
-  "regionCode": "kiev",
+  "city": "Київська обл.",
+  "regionId": "kyiv-region",
   "queue": "1.1",
-  "operator": "ДТЕК",
+  "operator": "ДТЕК КРЕМ",
   "showTomorrow": true
 }

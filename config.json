@@ -1,0 +1,8 @@
+{
+  "title": "Графік відключень",
+  "city": "Київ",
+  "regionCode": "kiev",
+  "queue": "1.1",
+  "operator": "ДТЕК",
+  "showTomorrow": true
+}

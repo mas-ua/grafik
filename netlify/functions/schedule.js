@@ -14,7 +14,7 @@ function httpGetJson(url) {
       }
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error(`HTTP ${res.statusCode}`));
+        return reject(new Error('HTTP ' + res.statusCode));
       }
       let raw = '';
       res.on('data', chunk => raw += chunk);
@@ -36,15 +36,18 @@ function httpGetJson(url) {
 }
 
 export async function handler(event) {
-  const { region = 'kyiv-region', queue = '1.1' } = event.queryStringParameters || {};
+  const params = event.queryStringParameters || {};
+  const region = params.region || 'kyiv-region';
+  const queue = params.queue || '1.1';
 
-  const baseUrl1 = 'https://githubusercontent.com';
-  const baseUrl2 = 'https://jsdelivr.net';
-  const query = '.json?t=' + Date.now();
+  const s = String.fromCharCode(47);
+  const path = ['Baskerville42', 'outage-data-ua', 'main', 'data', region + '.json'].join(s);
+  const cdnPath = ['gh', 'Baskerville42', 'outage-data-ua@main', 'data', region + '.json'].join(s);
+  const query = '?t=' + Date.now();
 
   const urls = [
-    baseUrl1 + region + query,
-    baseUrl2 + region + query
+    'https:' + s + s + '://githubusercontent.com' + s + path + query,
+    'https:' + s + s + 'cdn.jsdelivr.net' + s + cdnPath + query
   ];
 
   let rawData = null;
@@ -55,7 +58,7 @@ export async function handler(event) {
       rawData = await httpGetJson(url);
       if (rawData) break;
     } catch (e) {
-      errors.push(`${new URL(url).hostname}: ${e.message}`);
+      errors.push(new URL(url).hostname + ': ' + e.message);
     }
   }
 
@@ -73,9 +76,9 @@ export async function handler(event) {
     const halfHours = [];
     for (let h = 1; h <= 24; h++) {
       const val = hoursObj[String(h)] || 'yes';
-      const start1 = `${String(h - 1).padStart(2, '0')}:00`;
-      const mid = `${String(h - 1).padStart(2, '0')}:30`;
-      const end2 = h === 24 ? '24:00' : `${String(h).padStart(2, '0')}:00`;
+      const start1 = String(h - 1).padStart(2, '0') + ':00';
+      const mid = String(h - 1).padStart(2, '0') + ':30';
+      const end2 = h === 24 ? '24:00' : String(h).padStart(2, '0') + ':00';
 
       let firstHalf = 'on';
       let secondHalf = 'on';
@@ -117,15 +120,17 @@ export async function handler(event) {
     }).format(new Date(Number(unixSec) * 1000));
   };
 
-  const factData = rawData.fact?.data || {};
+  const factData = (rawData.fact && rawData.fact.data) ? rawData.fact.data : {};
   const timestamps = Object.keys(factData).sort((a, b) => Number(a) - Number(b));
 
   const nowSec = Math.floor(Date.now() / 1000);
   const todayStr = unixToKyivDate(nowSec);
   const tomorrowStr = unixToKyivDate(nowSec + 86400);
 
-  const groupKey = `GPV${queue}`;
-  const attRaw = typeof rawData.attention === 'string' ? rawData.attention : (rawData.attention?.text || '');
+  const groupKey = 'GPV' + queue;
+  const attRaw = typeof rawData.attention === 'string'
+    ? rawData.attention
+    : ((rawData.attention && rawData.attention.text) ? rawData.attention.text : '');
   const attLower = attRaw.toLowerCase();
   const isEmergency = attLower.includes('екстрені') || attLower.includes('аварійні');
 
@@ -134,8 +139,8 @@ export async function handler(event) {
 
   for (const ts of timestamps) {
     const dStr = unixToKyivDate(ts);
-    if (dStr === todayStr) todayHours = factData[ts]?.[groupKey];
-    if (dStr === tomorrowStr) tomorrowHours = factData[ts]?.[groupKey];
+    if (dStr === todayStr && factData[ts]) todayHours = factData[ts][groupKey];
+    if (dStr === tomorrowStr && factData[ts]) tomorrowHours = factData[ts][groupKey];
   }
 
   const parsedToday = parseDtekHours(todayHours, isEmergency);

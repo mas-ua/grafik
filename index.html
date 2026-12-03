@@ -43,58 +43,7 @@
     const logEl = document.getElementById('debug-log');
     const showError = (msg) => { logEl.textContent = msg; console.error(msg); };
 
-    function parseDtekHours(hoursObj, isEmergency) {
-      if (!hoursObj || isEmergency) return { planned: [], possible: [] };
-
-      const halfHours = [];
-      for (let h = 1; h <= 24; h++) {
-        const val = hoursObj[String(h)] || 'yes';
-        const start1 = `${String(h - 1).padStart(2, '0')}:00`;
-        const mid = `${String(h - 1).padStart(2, '0')}:30`;
-        const end2 = h === 24 ? '24:00' : `${String(h).padStart(2, '0')}:00`;
-
-        let firstHalf = 'on';
-        let secondHalf = 'on';
-
-        if (val === 'no') { firstHalf = 'planned'; secondHalf = 'planned'; }
-        else if (val === 'first') { firstHalf = 'planned'; }
-        else if (val === 'second') { secondHalf = 'planned'; }
-        else if (val === 'maybe') { firstHalf = 'possible'; secondHalf = 'possible'; }
-        else if (val === 'mfirst') { firstHalf = 'possible'; }
-        else if (val === 'msecond') { secondHalf = 'possible'; }
-
-        halfHours.push({ start: start1, end: mid, type: firstHalf });
-        halfHours.push({ start: mid, end: end2, type: secondHalf });
-      }
-
-      const merge = (targetType) => {
-        const res = [];
-        for (const slot of halfHours) {
-          if (slot.type !== targetType) continue;
-          const last = res[res.length - 1];
-          if (last && last.end === slot.start) {
-            last.end = slot.end;
-          } else {
-            res.push({ start: slot.start, end: slot.end });
-          }
-        }
-        return res;
-      };
-
-      return { planned: merge('planned'), possible: merge('possible') };
-    }
-
-    function unixToKyivDate(unixSec) {
-      return new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Europe/Kyiv',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-      }).format(new Date(Number(unixSec) * 1000));
-    }
-
     async function initWidget() {
-      // Настройки по умолчанию, если config.json не прочитался
       let cfg = {
         title: "Графік відключень",
         city: "Київська обл.",
@@ -106,11 +55,8 @@
 
       try {
         const configRes = await fetch('./config.json?t=' + Date.now());
-        if (!configRes.ok) throw new Error(`HTTP ${configRes.status}`);
-        cfg = { ...cfg, ...(await configRes.json()) };
-      } catch (e) {
-        showError(`Не удалось прочитать config.json (${e.message}). Используются настройки по умолчанию.`);
-      }
+        if (configRes.ok) cfg = { ...cfg, ...(await configRes.json()) };
+      } catch (e) {}
 
       await customElements.whenDefined('grafik-tehnik');
       const card = document.getElementById('my-card');
@@ -124,12 +70,6 @@
         show_tomorrow: cfg.showTomorrow
       });
 
-      const todayStr = unixToKyivDate(Math.floor(Date.now() / 1000));
-      const tomorrowDate = new Date();
-      tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-      const tomorrowStr = unixToKyivDate(Math.floor(tomorrowDate.getTime() / 1000));
-
-      // Сразу инициализируем пустые сенсоры, чтобы не было "Сутність недоступна"
       const setCardState = (todayAttr, tomorrowAttr) => {
         card.hass = {
           themes: { darkMode: true },
@@ -145,55 +85,35 @@
 
       async function updateSchedule() {
         try {
-          const url = `/.netlify/functions/schedule?region=${cfg.regionId}`;
-          const res = await fetch(url);
-          if (!res.ok) throw new Error(`Ошибка загрузки графика: HTTP ${res.status}`);
-          const rawData = await res.json();
-
-          const factData = rawData.fact?.data || {};
-          const timestamps = Object.keys(factData).sort((a, b) => Number(a) - Number(b));
-          const groupKey = `GPV${cfg.queue}`;
-
-          const attentionText = (rawData.attention || '').toLowerCase();
-          const isEmergency = attentionText.includes('екстрені') || attentionText.includes('аварійні');
-
-          let todayHours = null;
-          let tomorrowHours = null;
-
-          for (const ts of timestamps) {
-            const dateStr = unixToKyivDate(ts);
-            if (dateStr === todayStr) todayHours = factData[ts]?.[groupKey];
-            if (dateStr === tomorrowStr) tomorrowHours = factData[ts]?.[groupKey];
-          }
-
-          const parsedToday = parseDtekHours(todayHours, isEmergency);
-          const parsedTomorrow = parseDtekHours(tomorrowHours, false);
+          const res = await fetch(`/.netlify/functions/schedule?region=${cfg.regionId}&queue=${cfg.queue}`);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
           setCardState(
             {
-              date: todayStr,
-              schedule_status: isEmergency ? 'emergency' : (todayHours ? 'published' : 'unpublished'),
+              date: data.today.date,
+              schedule_status: data.today.status,
               queue: cfg.queue,
               operator: cfg.operator,
               area: cfg.city,
-              planned_periods: parsedToday.planned,
-              possible_periods: parsedToday.possible
+              planned_periods: data.today.planned,
+              possible_periods: data.today.possible
             },
             {
-              date: tomorrowStr,
-              schedule_status: tomorrowHours ? 'published' : 'unpublished',
+              date: data.tomorrow.date,
+              schedule_status: data.tomorrow.status,
               queue: cfg.queue,
-              planned_periods: parsedTomorrow.planned,
-              possible_periods: parsedTomorrow.possible
+              planned_periods: data.tomorrow.planned,
+              possible_periods: data.tomorrow.possible
             }
           );
-          logEl.textContent = ''; // Очищаем ошибку, если всё прошло успешно
+          logEl.textContent = '';
         } catch (err) {
           showError(`Ошибка данных: ${err.message}`);
-          // Показываем статус ошибки в самой карточке
+          const todayStr = new Date().toISOString().split('T')[0];
           setCardState(
             { date: todayStr, schedule_status: 'connection_error', queue: cfg.queue, area: cfg.city, planned_periods: [], possible_periods: [] },
-            { date: tomorrowStr, schedule_status: 'unpublished', queue: cfg.queue, planned_periods: [], possible_periods: [] }
+            { date: todayStr, schedule_status: 'unpublished', queue: cfg.queue, planned_periods: [], possible_periods: [] }
           );
         }
       }

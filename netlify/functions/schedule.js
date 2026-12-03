@@ -1,16 +1,25 @@
 export async function handler(event) {
-  const { region = 'kyiv-region' } = event.queryStringParameters || {};
-  
-  const urls = [
-    `https://githubusercontent.com{region}.json`,
-    `https://jsdelivr.net{region}.json`
+  const { queue = '1.1' } = event.queryStringParameters || {};
+
+  // Актуальные источники агрегатора Svitlo.live (используются в Home Assistant)
+  const sources = [
+    'https://githubusercontent.com',
+    'https://githubusercontent.com',
+    'https://svitlo.live'
   ];
 
-  for (const url of urls) {
+  for (const url of sources) {
     try {
-      const res = await fetch(`${url}?t=${Date.now()}`);
-      if (res.ok) {
-        const data = await res.json();
+      const res = await fetch(`${url}?t=${Date.now()}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      });
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      
+      // Проверяем, есть ли в ответе данные по нашей очереди
+      const groupData = data?.groups?.[queue] || data?.data?.[queue] || data?.[queue];
+      if (groupData || data?.today) {
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -18,12 +27,12 @@ export async function handler(event) {
         };
       }
     } catch (e) {
-      // Пробуем следующий резервный URL
+      // Переходим к следующему источнику
     }
   }
 
   return {
     statusCode: 502,
-    body: JSON.stringify({ error: 'Все источники данных временно недоступны' })
+    body: JSON.stringify({ error: 'Не удалось получить данные от Svitlo.live' })
   };
 }

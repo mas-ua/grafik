@@ -1,10 +1,10 @@
-import https from 'node:https';
+const https = require('https');
 
 function httpGetJson(url) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'User-Agent': 'Mozilla/5.0',
         'Accept': 'application/json'
       },
       timeout: 8000
@@ -35,7 +35,7 @@ function httpGetJson(url) {
   });
 }
 
-export async function handler(event) {
+exports.handler = async function(event) {
   const params = event.queryStringParameters || {};
   const region = params.region || 'kyiv-region';
   const queue = params.queue || '1.1';
@@ -164,4 +164,4 @@ export async function handler(event) {
       }
     })
   };
-}
+};

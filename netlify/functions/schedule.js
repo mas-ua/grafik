@@ -1,27 +1,57 @@
+import https from 'node:https';
+
+function httpGetJson(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept': 'application/json'
+      },
+      timeout: 8000
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        return resolve(httpGetJson(res.headers.location));
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      let raw = '';
+      res.on('data', chunk => raw += chunk);
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(raw));
+        } catch (e) {
+          reject(new Error('Ошибка парсинга JSON'));
+        }
+      });
+    });
+
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('Таймаут соединения'));
+    });
+  });
+}
+
 export async function handler(event) {
   const { region = 'kyiv-region', queue = '1.1' } = event.queryStringParameters || {};
 
   const urls = [
-    `https://githubusercontent.com{region}.json`,
-    `https://jsdelivr.net{region}.json`
+    `https://githubusercontent.com{region}.json?t=${Date.now()}`,
+    `https://jsdelivr.net{region}.json?t=${Date.now()}`
   ];
 
   let rawData = null;
-  let lastErr = '';
+  let errors = [];
 
   for (const url of urls) {
     try {
-      const res = await fetch(`${url}?t=${Date.now()}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0' }
-      });
-      if (res.ok) {
-        rawData = await res.json();
-        break;
-      } else {
-        lastErr = `HTTP ${res.status} от ${url}`;
-      }
+      rawData = await httpGetJson(url);
+      if (rawData) break;
     } catch (e) {
-      lastErr = e.message;
+      errors.push(`${new URL(url).hostname}: ${e.message}`);
     }
   }
 
@@ -29,11 +59,10 @@ export async function handler(event) {
     return {
       statusCode: 502,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ error: `Не удалось скачать JSON: ${lastErr}` })
+      body: JSON.stringify({ error: errors.join(' | ') })
     };
   }
 
-  // Разбираем часы ДТЭК ("1".."24") в интервалы для карточки
   const parseDtekHours = (hoursObj, isEmergency) => {
     if (!hoursObj || isEmergency) return { planned: [], possible: [] };
 
@@ -92,7 +121,6 @@ export async function handler(event) {
   const tomorrowStr = unixToKyivDate(nowSec + 86400);
 
   const groupKey = `GPV${queue}`;
-  // В актуальной схеме attention может быть строкой или объектом { text: "..." }
   const attRaw = typeof rawData.attention === 'string' ? rawData.attention : (rawData.attention?.text || '');
   const attLower = attRaw.toLowerCase();
   const isEmergency = attLower.includes('екстрені') || attLower.includes('аварійні');

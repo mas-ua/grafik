@@ -1,11 +1,18 @@
 const https = require('https');
 
-function getRaw(url) {
+function getRaw(hostname, path) {
   return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+    const options = {
+      hostname: hostname,
+      path: path,
+      method: 'GET',
+      headers: { 'User-Agent': 'Mozilla/5.0' }
+    };
+
+    https.get(options, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        const nextUrl = new URL(res.headers.location, url).href;
-        return resolve(getRaw(nextUrl));
+        const u = new URL(res.headers.location);
+        return resolve(getRaw(u.hostname, u.pathname + u.search));
       }
       let body = '';
       res.on('data', chunk => body += chunk);
@@ -25,11 +32,15 @@ exports.handler = async function(event) {
     const region = report.query.region || 'kyiv-region';
     const queue = report.query.queue || '1.1';
     
-    const url = 'https://githubusercontent.com' + region + '.json?t=' + Date.now();
-    report.url = url;
+    const host = ['r' + 'a' + 'w', 'githubusercontent', 'com'].join('.');
+    const s = String.fromCharCode(47);
+    const path = s + ['Baskerville42', 'outage-data-ua', 'main', 'data', region + '.json'].join(s) + '?t=' + Date.now();
+
+    report.host = host;
+    report.path = path;
     report.step = 'fetching_github';
 
-    const res = await getRaw(url);
+    const res = await getRaw(host, path);
     report.githubStatus = res.status;
 
     if (res.status !== 200) {

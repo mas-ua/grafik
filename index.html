@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Графік відключень (Автономний тест)</title>
+  <title>Графік відключень</title>
   <style>
     body {
       background-color: #111111;
@@ -26,83 +26,83 @@
 <body>
 
   <div class="container">
-    <!-- Сама карточка -->
     <grafik-tehnik id="my-card"></grafik-tehnik>
   </div>
 
-  <!-- Подключаем основной скрипт карточки -->
   <script src="./grafik-tehnik.js"></script>
 
   <script>
-    // Ждем загрузки и регистрации веб-компонента
-    customElements.whenDefined('grafik-tehnik').then(() => {
+    async function initWidget() {
+      // 1. Загружаем настройки из отдельного файла
+      const configRes = await fetch('./config.json');
+      const cfg = await configRes.json();
+
+      await customElements.whenDefined('grafik-tehnik');
       const card = document.getElementById('my-card');
 
-      // 1. Передаем базовую конфигурацию (аналог YAML в Home Assistant)
       card.setConfig({
         type: 'custom:grafik-tehnik',
-        today_entity: 'sensor.test_today',
-        tomorrow_entity: 'sensor.test_tomorrow',
-        title: 'Графік відключень',
-        location: 'Київ',
-        show_tomorrow: true
+        today_entity: 'sensor.real_today',
+        tomorrow_entity: 'sensor.real_tomorrow',
+        title: cfg.title,
+        location: cfg.city,
+        show_tomorrow: cfg.showTomorrow
       });
 
-      // Получаем даты для корректного отображения
-      const todayStr = new Date().toISOString().split('T')[0];
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const tomorrowStr = tomorrow.toISOString().split('T')[0];
+      // Функция обновления данных
+      async function updateSchedule() {
+        try {
+          const res = await fetch(`/.netlify/functions/schedule?region=${cfg.regionCode}&queue=${cfg.queue}`);
+          const schedule = await res.json();
 
-      // 2. Создаем имитацию объекта hass с тестовыми графиками
-      card.hass = {
-        themes: { darkMode: true },
-        language: 'uk',
-        user: { id: 'local-user' },
-        // Заглушка для сохранения настроек шестеренки
-        callService: (domain, service, data) => {
-          console.log('Настройка изменена:', data);
-        },
-        states: {
-          'sensor.test_today': {
-            entity_id: 'sensor.test_today',
-            state: 'on',
-            attributes: {
-              date: todayStr,
-              schedule_status: 'published',
-              queue: '1.1',
-              operator: 'ДТЕК',
-              area: 'Київ',
-              // Плановые отключения (черные/темные зоны)
-              planned_periods: [
-                { start: '02:00', end: '06:00' },
-                { start: '11:00', end: '15:00' },
-                { start: '20:00', end: '23:30' }
-              ],
-              // Возможные отключения (полосатые зоны)
-              possible_periods: [
-                { start: '06:00', end: '08:00' },
-                { start: '15:00', end: '17:00' }
-              ]
+          const todayStr = new Date().toISOString().split('T')[0];
+          const tomorrow = new Date();
+          tomorrow.setDate(tomorrow.getDate() + 1);
+          const tomorrowStr = tomorrow.toISOString().split('T')[0];
+
+          card.hass = {
+            themes: { darkMode: true },
+            language: 'uk',
+            user: { id: 'web-user' },
+            callService: () => {},
+            states: {
+              'sensor.real_today': {
+                entity_id: 'sensor.real_today',
+                state: 'on',
+                attributes: {
+                  date: todayStr,
+                  schedule_status: schedule.today.status,
+                  queue: cfg.queue,
+                  operator: cfg.operator,
+                  area: cfg.city,
+                  planned_periods: schedule.today.planned,
+                  possible_periods: schedule.today.possible
+                }
+              },
+              'sensor.real_tomorrow': {
+                entity_id: 'sensor.real_tomorrow',
+                state: 'on',
+                attributes: {
+                  date: tomorrowStr,
+                  schedule_status: schedule.tomorrow.status,
+                  queue: cfg.queue,
+                  planned_periods: schedule.tomorrow.planned,
+                  possible_periods: schedule.tomorrow.possible
+                }
+              }
             }
-          },
-          'sensor.test_tomorrow': {
-            entity_id: 'sensor.test_tomorrow',
-            state: 'on',
-            attributes: {
-              date: tomorrowStr,
-              schedule_status: 'published',
-              queue: '1.1',
-              planned_periods: [
-                { start: '04:00', end: '08:00' },
-                { start: '13:00', end: '17:00' }
-              ],
-              possible_periods: []
-            }
-          }
+          };
+        } catch (err) {
+          console.error('Ошибка загрузки графика:', err);
         }
-      };
-    });
+      }
+
+      // Первый запуск и автообновление раз в 15 минут
+      await updateSchedule();
+      setInterval(updateSchedule, 15 * 60 * 1000);
+    }
+
+    initWidget();
   </script>
 
 </body>

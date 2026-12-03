@@ -4,7 +4,8 @@ function getRaw(url) {
   return new Promise((resolve, reject) => {
     https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return resolve(getRaw(res.headers.location));
+        const nextUrl = new URL(res.headers.location, url).href;
+        return resolve(getRaw(nextUrl));
       }
       let body = '';
       res.on('data', chunk => body += chunk);
@@ -23,11 +24,8 @@ exports.handler = async function(event) {
   try {
     const region = report.query.region || 'kyiv-region';
     const queue = report.query.queue || '1.1';
-    const s = String.fromCharCode(47);
-    const url = 'https:' + s + s + '://githubusercontent.com' + s +
-                'Baskerville42' + s + 'outage-data-ua' + s + 'main' + s +
-                'data' + s + region + '.json?t=' + Date.now();
-
+    
+    const url = 'https://githubusercontent.com' + region + '.json?t=' + Date.now();
     report.url = url;
     report.step = 'fetching_github';
 
@@ -70,7 +68,6 @@ exports.handler = async function(event) {
 
   } catch (err) {
     report.error = err.message;
-    report.stack = err.stack;
     return {
       statusCode: 200,
       headers: { 'Content-Type': 'application/json; charset=utf-8' },

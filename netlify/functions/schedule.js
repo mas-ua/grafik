@@ -38,9 +38,13 @@ function httpGetJson(url) {
 export async function handler(event) {
   const { region = 'kyiv-region', queue = '1.1' } = event.queryStringParameters || {};
 
+  const baseUrl1 = 'https://githubusercontent.com';
+  const baseUrl2 = 'https://jsdelivr.net';
+  const query = '.json?t=' + Date.now();
+
   const urls = [
-    `https://githubusercontent.com{region}.json?t=${Date.now()}`,
-    `https://jsdelivr.net{region}.json?t=${Date.now()}`
+    baseUrl1 + region + query,
+    baseUrl2 + region + query
   ];
 
   let rawData = null;

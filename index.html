@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Графік відключень</title>
+  <title>Графік відключень — Київська область</title>
   <style>
     body {
       background-color: #111111;
@@ -32,8 +32,73 @@
   <script src="./grafik-tehnik.js"></script>
 
   <script>
+    // Преобразование часовых слотов ДТЭК ("1".."24") в интервалы для карточки
+    function parseDtekHours(hoursObj, isEmergency) {
+      if (!hoursObj || isEmergency) return { planned: [], possible: [] };
+
+      const halfHours = [];
+      for (let h = 1; h <= 24; h++) {
+        const val = hoursObj[String(h)] || 'yes';
+        const start1 = `${String(h - 1).padStart(2, '0')}:00`;
+        const mid = `${String(h - 1).padStart(2, '0')}:30`;
+        const end2 = h === 24 ? '24:00' : `${String(h).padStart(2, '0')}:00`;
+
+        // Разбиваем каждый час на две половины по 30 минут
+        let firstHalf = 'on';
+        let secondHalf = 'on';
+
+        if (val === 'no') {
+          firstHalf = 'planned';
+          secondHalf = 'planned';
+        } else if (val === 'first') {
+          firstHalf = 'planned';
+        } else if (val === 'second') {
+          secondHalf = 'planned';
+        } else if (val === 'maybe') {
+          firstHalf = 'possible';
+          secondHalf = 'possible';
+        } else if (val === 'mfirst') {
+          firstHalf = 'possible';
+        } else if (val === 'msecond') {
+          secondHalf = 'possible';
+        }
+
+        halfHours.push({ start: start1, end: mid, type: firstHalf });
+        halfHours.push({ start: mid, end: end2, type: secondHalf });
+      }
+
+      // Склеиваем соседние одинаковые получасовые интервалы
+      const merge = (targetType) => {
+        const res = [];
+        for (const slot of halfHours) {
+          if (slot.type !== targetType) continue;
+          const last = res[res.length - 1];
+          if (last && last.end === slot.start) {
+            last.end = slot.end;
+          } else {
+            res.push({ start: slot.start, end: slot.end });
+          }
+        }
+        return res;
+      };
+
+      return {
+        planned: merge('planned'),
+        possible: merge('possible')
+      };
+    }
+
+    // Получаем дату в формате YYYY-MM-DD по киевскому времени из unix-метки ДТЭК
+    function unixToKyivDate(unixSec) {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Kyiv',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date(Number(unixSec) * 1000));
+    }
+
     async function initWidget() {
-      // 1. Загружаем настройки из отдельного файла
       const configRes = await fetch('./config.json');
       const cfg = await configRes.json();
 
@@ -42,23 +107,44 @@
 
       card.setConfig({
         type: 'custom:grafik-tehnik',
-        today_entity: 'sensor.real_today',
-        tomorrow_entity: 'sensor.real_tomorrow',
+        today_entity: 'sensor.dtek_today',
+        tomorrow_entity: 'sensor.dtek_tomorrow',
         title: cfg.title,
         location: cfg.city,
         show_tomorrow: cfg.showTomorrow
       });
 
-      // Функция обновления данных
       async function updateSchedule() {
         try {
-          const res = await fetch(`/.netlify/functions/schedule?region=${cfg.regionCode}&queue=${cfg.queue}`);
-          const schedule = await res.json();
+          // Загружаем актуальный JSON для Киевской области напрямую с GitHub
+          const url = `https://githubusercontent.com{cfg.regionId}.json?t=${Date.now()}`;
+          const res = await fetch(url);
+          const rawData = await res.json();
 
-          const todayStr = new Date().toISOString().split('T')[0];
-          const tomorrow = new Date();
-          tomorrow.setDate(tomorrow.getDate() + 1);
-          const tomorrowStr = tomorrow.toISOString().split('T')[0];
+          const factData = rawData.fact?.data || {};
+          const timestamps = Object.keys(factData).sort((a, b) => Number(a) - Number(b));
+
+          const todayStr = unixToKyivDate(Math.floor(Date.now() / 1000));
+          const tomorrowDate = new Date();
+          tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+          const tomorrowStr = unixToKyivDate(Math.floor(tomorrowDate.getTime() / 1000));
+
+          const groupKey = `GPV${cfg.queue}`;
+          // Проверяем, не введены ли экстренные отключения (ГАВ)
+          const attentionText = (rawData.attention || '').toLowerCase();
+          const isEmergency = attentionText.includes('екстрені') || attentionText.includes('аварійні');
+
+          let todayHours = null;
+          let tomorrowHours = null;
+
+          for (const ts of timestamps) {
+            const dateStr = unixToKyivDate(ts);
+            if (dateStr === todayStr) todayHours = factData[ts]?.[groupKey];
+            if (dateStr === tomorrowStr) tomorrowHours = factData[ts]?.[groupKey];
+          }
+
+          const parsedToday = parseDtekHours(todayHours, isEmergency);
+          const parsedTomorrow = parseDtekHours(tomorrowHours, false);
 
           card.hass = {
             themes: { darkMode: true },
@@ -66,40 +152,40 @@
             user: { id: 'web-user' },
             callService: () => {},
             states: {
-              'sensor.real_today': {
-                entity_id: 'sensor.real_today',
+              'sensor.dtek_today': {
+                entity_id: 'sensor.dtek_today',
                 state: 'on',
                 attributes: {
                   date: todayStr,
-                  schedule_status: schedule.today.status,
+                  schedule_status: isEmergency ? 'emergency' : (todayHours ? 'published' : 'unpublished'),
                   queue: cfg.queue,
                   operator: cfg.operator,
                   area: cfg.city,
-                  planned_periods: schedule.today.planned,
-                  possible_periods: schedule.today.possible
+                  planned_periods: parsedToday.planned,
+                  possible_periods: parsedToday.possible
                 }
               },
-              'sensor.real_tomorrow': {
-                entity_id: 'sensor.real_tomorrow',
+              'sensor.dtek_tomorrow': {
+                entity_id: 'sensor.dtek_tomorrow',
                 state: 'on',
                 attributes: {
                   date: tomorrowStr,
-                  schedule_status: schedule.tomorrow.status,
+                  schedule_status: tomorrowHours ? 'published' : 'unpublished',
                   queue: cfg.queue,
-                  planned_periods: schedule.tomorrow.planned,
-                  possible_periods: schedule.tomorrow.possible
+                  planned_periods: parsedTomorrow.planned,
+                  possible_periods: parsedTomorrow.possible
                 }
               }
             }
           };
         } catch (err) {
-          console.error('Ошибка загрузки графика:', err);
+          console.error('Ошибка загрузки графика ДТЭК:', err);
         }
       }
 
-      // Первый запуск и автообновление раз в 15 минут
+      // Первый запуск и автообновление раз в 10 минут
       await updateSchedule();
-      setInterval(updateSchedule, 15 * 60 * 1000);
+      setInterval(updateSchedule, 10 * 60 * 1000);
     }
 
     initWidget();

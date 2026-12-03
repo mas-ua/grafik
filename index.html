@@ -1,44 +1,3 @@
-<!DOCTYPE html>
-<html lang="uk">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Графік відключень — Київська область</title>
-  <style>
-    body {
-      background-color: #111111;
-      color: #ffffff;
-      font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      min-height: 100vh;
-      margin: 0;
-      padding: 20px;
-      box-sizing: border-box;
-    }
-    .container {
-      width: 100%;
-      max-width: 500px;
-    }
-    #debug-log {
-      margin-top: 15px;
-      font-size: 13px;
-      color: #ff6b6b;
-      text-align: center;
-    }
-  </style>
-</head>
-<body>
-
-  <div class="container">
-    <grafik-tehnik id="my-card"></grafik-tehnik>
-    <div id="debug-log"></div>
-  </div>
-
-  <script src="./grafik-tehnik.js"></script>
-
   <script>
     const logEl = document.getElementById('debug-log');
     const showError = (msg) => { logEl.textContent = msg; console.error(msg); };
@@ -107,7 +66,6 @@
       await customElements.whenDefined('grafik-tehnik');
       const card = document.getElementById('my-card');
 
-      // Загружаем сохраненные визуальные настройки пользователя из браузера
       let savedUiConfig = {};
       try {
         savedUiConfig = JSON.parse(localStorage.getItem('grafik_ui_cfg') || '{}');
@@ -125,36 +83,58 @@
 
       card.setConfig(currentCardConfig);
 
-      // Перехватываем изменения из меню шестеренки и применяем их мгновенно
-      card.addEventListener('config-changed', (ev) => {
-        if (ev.detail && ev.detail.config) {
-          currentCardConfig = { ...currentCardConfig, ...ev.detail.config };
-          localStorage.setItem('grafik_ui_cfg', JSON.stringify(currentCardConfig));
-          card.setConfig(currentCardConfig);
-          // Меняем фон страницы, если пользователь выбрал светлую тему
-          if (currentCardConfig.theme === 'light') {
-            document.body.style.backgroundColor = '#f2f2f7';
-          } else {
-            document.body.style.backgroundColor = '#111111';
-          }
+      // Функция принудительного применения настроек и перерисовки карточки
+      const applyNewConfig = (patch) => {
+        currentCardConfig = { ...currentCardConfig, ...patch };
+        localStorage.setItem('grafik_ui_cfg', JSON.stringify(currentCardConfig));
+        card.setConfig(currentCardConfig);
+        if (typeof card.requestUpdate === 'function') card.requestUpdate();
+        if (currentCardConfig.theme === 'light') {
+          document.body.style.backgroundColor = '#f2f2f7';
+        } else {
+          document.body.style.backgroundColor = '#111111';
         }
+      };
+
+      card.addEventListener('config-changed', (ev) => {
+        if (ev.detail && ev.detail.config) applyNewConfig(ev.detail.config);
       });
 
+      let lastTodayAttr = null;
+      let lastTomorrowAttr = null;
+
       const setCardState = (todayAttr, tomorrowAttr) => {
+        if (todayAttr) lastTodayAttr = todayAttr;
+        if (tomorrowAttr) lastTomorrowAttr = tomorrowAttr;
+
         const isLight = currentCardConfig.theme === 'light';
         card.hass = {
           themes: { darkMode: !isLight },
           language: 'uk',
           user: { id: 'web-user', is_admin: true },
-          // Заглушка для WebSocket, чтобы карточка не тратила время на попытки подключения
           connection: {
             subscribeEvents: () => Promise.resolve(() => {}),
-            sendMessagePromise: () => Promise.resolve({})
+            sendMessagePromise: (msg) => {
+              console.log('WS:', msg);
+              return Promise.resolve({});
+            }
           },
-          callService: () => Promise.resolve(),
+          callWS: (msg) => {
+            console.log('callWS:', msg);
+            return Promise.resolve({});
+          },
+          callService: (domain, service, data) => {
+            console.log('callService:', domain, service, data);
+            if (data && typeof data === 'object') {
+              applyNewConfig(data);
+              // Повторно передаем hass, чтобы карточка перерисовала шкалу
+              setTimeout(() => setCardState(), 10);
+            }
+            return Promise.resolve();
+          },
           states: {
-            'sensor.dtek_today': { entity_id: 'sensor.dtek_today', state: 'on', attributes: todayAttr },
-            'sensor.dtek_tomorrow': { entity_id: 'sensor.dtek_tomorrow', state: 'on', attributes: tomorrowAttr }
+            'sensor.dtek_today': { entity_id: 'sensor.dtek_today', state: 'on', attributes: lastTodayAttr },
+            'sensor.dtek_tomorrow': { entity_id: 'sensor.dtek_tomorrow', state: 'on', attributes: lastTomorrowAttr }
           }
         };
       };
@@ -244,6 +224,3 @@
 
     initWidget();
   </script>
-
-</body>
-</html>

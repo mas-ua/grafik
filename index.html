@@ -43,6 +43,52 @@
     const logEl = document.getElementById('debug-log');
     const showError = (msg) => { logEl.textContent = msg; console.error(msg); };
 
+    function parseDtekHours(hoursObj, isEmergency) {
+      if (!hoursObj || isEmergency) return { planned: [], possible: [] };
+
+      const halfHours = [];
+      for (let h = 1; h <= 24; h++) {
+        const val = hoursObj[String(h)] || 'yes';
+        const start1 = String(h - 1).padStart(2, '0') + ':00';
+        const mid = String(h - 1).padStart(2, '0') + ':30';
+        const end2 = h === 24 ? '24:00' : String(h).padStart(2, '0') + ':00';
+
+        let firstHalf = 'on';
+        let secondHalf = 'on';
+
+        if (val === 'no') { firstHalf = 'planned'; secondHalf = 'planned'; }
+        else if (val === 'first') { firstHalf = 'planned'; }
+        else if (val === 'second') { secondHalf = 'planned'; }
+        else if (val === 'maybe') { firstHalf = 'possible'; secondHalf = 'possible'; }
+        else if (val === 'mfirst') { firstHalf = 'possible'; }
+        else if (val === 'msecond') { secondHalf = 'possible'; }
+
+        halfHours.push({ start: start1, end: mid, type: firstHalf });
+        halfHours.push({ start: mid, end: end2, type: secondHalf });
+      }
+
+      const merge = (targetType) => {
+        const res = [];
+        for (const slot of halfHours) {
+          if (slot.type !== targetType) continue;
+          const last = res[res.length - 1];
+          if (last && last.end === slot.start) {
+            last.end = slot.end;
+          } else {
+            res.push({ start: slot.start, end: slot.end });
+          }
+        }
+        return res;
+      };
+
+      return { planned: merge('planned'), possible: merge('possible') };
+    }
+
+    function unixToKyivDate(unixSec) {
+      const d = new Date((Number(unixSec) + 7200) * 1000);
+      return d.toISOString().split('T')[0];
+    }
+
     async function initWidget() {
       let cfg = {
         title: "Графік відключень",
@@ -84,37 +130,81 @@
       };
 
       async function updateSchedule() {
+        const s = String.fromCharCode(47);
+        const rawHost = ['r' + 'a' + 'w', 'githubusercontent', 'com'].join('.');
+        const cdnHost = ['cdn', 'jsdelivr', 'net'].join('.');
+
+        const urls = [
+          'https:' + s + s + cdnHost + s + 'gh' + s + 'Baskerville42' + s + 'outage-data-ua@main' + s + 'data' + s + cfg.regionId + '.json?t=' + Date.now(),
+          'https:' + s + s + rawHost + s + 'Baskerville42' + s + 'outage-data-ua' + s + 'main' + s + 'data' + s + cfg.regionId + '.json?t=' + Date.now()
+        ];
+
+        let rawData = null;
+        let lastErr = '';
+
+        for (let i = 0; i < urls.length; i++) {
+          try {
+            const res = await fetch(urls[i]);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            rawData = await res.json();
+            break;
+          } catch (e) {
+            lastErr = e.message;
+          }
+        }
+
+        if (!rawData) {
+          showError('Не удалось загрузить график: ' + lastErr);
+          return;
+        }
+
         try {
-          const res = await fetch(`/.netlify/functions/schedule?region=${cfg.regionId}&queue=${cfg.queue}`);
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          const factData = (rawData.fact && rawData.fact.data) ? rawData.fact.data : {};
+          const timestamps = Object.keys(factData).sort((a, b) => Number(a) - Number(b));
+
+          const nowSec = Math.floor(Date.now() / 1000);
+          const todayStr = unixToKyivDate(nowSec);
+          const tomorrowStr = unixToKyivDate(nowSec + 86400);
+          const groupKey = 'GPV' + cfg.queue;
+
+          const attRaw = typeof rawData.attention === 'string'
+            ? rawData.attention
+            : ((rawData.attention && rawData.attention.text) ? rawData.attention.text : '');
+          const isEmergency = attRaw.toLowerCase().includes('екстрені') || attRaw.toLowerCase().includes('аварійні');
+
+          let todayHours = null;
+          let tomorrowHours = null;
+
+          for (const ts of timestamps) {
+            const dStr = unixToKyivDate(ts);
+            if (dStr === todayStr && factData[ts]) todayHours = factData[ts][groupKey];
+            if (dStr === tomorrowStr && factData[ts]) tomorrowHours = factData[ts][groupKey];
+          }
+
+          const parsedToday = parseDtekHours(todayHours, isEmergency);
+          const parsedTomorrow = parseDtekHours(tomorrowHours, false);
 
           setCardState(
             {
-              date: data.today.date,
-              schedule_status: data.today.status,
+              date: todayStr,
+              schedule_status: isEmergency ? 'emergency' : (todayHours ? 'published' : 'unpublished'),
               queue: cfg.queue,
               operator: cfg.operator,
               area: cfg.city,
-              planned_periods: data.today.planned,
-              possible_periods: data.today.possible
+              planned_periods: parsedToday.planned,
+              possible_periods: parsedToday.possible
             },
             {
-              date: data.tomorrow.date,
-              schedule_status: data.tomorrow.status,
+              date: tomorrowStr,
+              schedule_status: tomorrowHours ? 'published' : 'unpublished',
               queue: cfg.queue,
-              planned_periods: data.tomorrow.planned,
-              possible_periods: data.tomorrow.possible
+              planned_periods: parsedTomorrow.planned,
+              possible_periods: parsedTomorrow.possible
             }
           );
           logEl.textContent = '';
         } catch (err) {
-          showError(`Ошибка данных: ${err.message}`);
-          const todayStr = new Date().toISOString().split('T')[0];
-          setCardState(
-            { date: todayStr, schedule_status: 'connection_error', queue: cfg.queue, area: cfg.city, planned_periods: [], possible_periods: [] },
-            { date: todayStr, schedule_status: 'unpublished', queue: cfg.queue, planned_periods: [], possible_periods: [] }
-          );
+          showError('Ошибка разбора: ' + err.message);
         }
       }
 

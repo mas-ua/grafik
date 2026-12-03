@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Графік відключень (Автономний тест)</title>
+  <style>
+    body {
+      background-color: #111111;
+      color: #ffffff;
+      font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .container {
+      width: 100%;
+      max-width: 500px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <!-- Сама карточка -->
+    <grafik-tehnik id="my-card"></grafik-tehnik>
+  </div>
+
+  <!-- Подключаем основной скрипт карточки -->
+  <script src="./grafik-tehnik.js"></script>
+
+  <script>
+    // Ждем загрузки и регистрации веб-компонента
+    customElements.whenDefined('grafik-tehnik').then(() => {
+      const card = document.getElementById('my-card');
+
+      // 1. Передаем базовую конфигурацию (аналог YAML в Home Assistant)
+      card.setConfig({
+        type: 'custom:grafik-tehnik',
+        today_entity: 'sensor.test_today',
+        tomorrow_entity: 'sensor.test_tomorrow',
+        title: 'Графік відключень',
+        location: 'Київ',
+        show_tomorrow: true
+      });
+
+      // Получаем даты для корректного отображения
+      const todayStr = new Date().toISOString().split('T')[0];
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const tomorrowStr = tomorrow.toISOString().split('T')[0];
+
+      // 2. Создаем имитацию объекта hass с тестовыми графиками
+      card.hass = {
+        themes: { darkMode: true },
+        language: 'uk',
+        user: { id: 'local-user' },
+        // Заглушка для сохранения настроек шестеренки
+        callService: (domain, service, data) => {
+          console.log('Настройка изменена:', data);
+        },
+        states: {
+          'sensor.test_today': {
+            entity_id: 'sensor.test_today',
+            state: 'on',
+            attributes: {
+              date: todayStr,
+              schedule_status: 'published',
+              queue: '1.1',
+              operator: 'ДТЕК',
+              area: 'Київ',
+              // Плановые отключения (черные/темные зоны)
+              planned_periods: [
+                { start: '02:00', end: '06:00' },
+                { start: '11:00', end: '15:00' },
+                { start: '20:00', end: '23:30' }
+              ],
+              // Возможные отключения (полосатые зоны)
+              possible_periods: [
+                { start: '06:00', end: '08:00' },
+                { start: '15:00', end: '17:00' }
+              ]
+            }
+          },
+          'sensor.test_tomorrow': {
+            entity_id: 'sensor.test_tomorrow',
+            state: 'on',
+            attributes: {
+              date: tomorrowStr,
+              schedule_status: 'published',
+              queue: '1.1',
+              planned_periods: [
+                { start: '04:00', end: '08:00' },
+                { start: '13:00', end: '17:00' }
+              ],
+              possible_periods: []
+            }
+          }
+        }
+      };
+    });
+  </script>
+
+</body>
+</html>
